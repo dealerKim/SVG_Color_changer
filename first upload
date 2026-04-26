@@ -1,0 +1,528 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+SVG 색상 일괄 변경 프로그램
+- SVG 파일들의 색상을 일괄 변경
+- 원본 유지, 하위 폴더에 저장
+- SVG / PNG 출력 선택 가능
+"""
+
+import tkinter as tk
+from tkinter import ttk, filedialog, colorchooser, messagebox
+import os
+import re
+from pathlib import Path
+import threading
+
+# ── PNG 변환 엔진 감지 ──────────────────────────────────────────────────────
+PNG_ENGINE = None
+try:
+    import cairosvg
+    PNG_ENGINE = "cairosvg"
+except ImportError:
+    try:
+        from svglib.svglib import svg2rlg
+        from reportlab.graphics import renderPM
+        PNG_ENGINE = "svglib"
+    except ImportError:
+        pass
+
+# ── CSS 기본 색상 이름 → hex 변환 테이블 ───────────────────────────────────
+CSS_NAMED = {
+    "aliceblue": "#F0F8FF", "antiquewhite": "#FAEBD7", "aqua": "#00FFFF",
+    "aquamarine": "#7FFFD4", "azure": "#F0FFFF", "beige": "#F5F5DC",
+    "bisque": "#FFE4C4", "black": "#000000", "blanchedalmond": "#FFEBCD",
+    "blue": "#0000FF", "blueviolet": "#8A2BE2", "brown": "#A52A2A",
+    "burlywood": "#DEB887", "cadetblue": "#5F9EA0", "chartreuse": "#7FFF00",
+    "chocolate": "#D2691E", "coral": "#FF7F50", "cornflowerblue": "#6495ED",
+    "cornsilk": "#FFF8DC", "crimson": "#DC143C", "cyan": "#00FFFF",
+    "darkblue": "#00008B", "darkcyan": "#008B8B", "darkgoldenrod": "#B8860B",
+    "darkgray": "#A9A9A9", "darkgreen": "#006400", "darkgrey": "#A9A9A9",
+    "darkkhaki": "#BDB76B", "darkmagenta": "#8B008B", "darkolivegreen": "#556B2F",
+    "darkorange": "#FF8C00", "darkorchid": "#9932CC", "darkred": "#8B0000",
+    "darksalmon": "#E9967A", "darkseagreen": "#8FBC8F", "darkslateblue": "#483D8B",
+    "darkslategray": "#2F4F4F", "darkslategrey": "#2F4F4F", "darkturquoise": "#00CED1",
+    "darkviolet": "#9400D3", "deeppink": "#FF1493", "deepskyblue": "#00BFFF",
+    "dimgray": "#696969", "dimgrey": "#696969", "dodgerblue": "#1E90FF",
+    "firebrick": "#B22222", "floralwhite": "#FFFAF0", "forestgreen": "#228B22",
+    "fuchsia": "#FF00FF", "gainsboro": "#DCDCDC", "ghostwhite": "#F8F8FF",
+    "gold": "#FFD700", "goldenrod": "#DAA520", "gray": "#808080",
+    "green": "#008000", "greenyellow": "#ADFF2F", "grey": "#808080",
+    "honeydew": "#F0FFF0", "hotpink": "#FF69B4", "indianred": "#CD5C5C",
+    "indigo": "#4B0082", "ivory": "#FFFFF0", "khaki": "#F0E68C",
+    "lavender": "#E6E6FA", "lavenderblush": "#FFF0F5", "lawngreen": "#7CFC00",
+    "lemonchiffon": "#FFFACD", "lightblue": "#ADD8E6", "lightcoral": "#F08080",
+    "lightcyan": "#E0FFFF", "lightgoldenrodyellow": "#FAFAD2", "lightgray": "#D3D3D3",
+    "lightgreen": "#90EE90", "lightgrey": "#D3D3D3", "lightpink": "#FFB6C1",
+    "lightsalmon": "#FFA07A", "lightseagreen": "#20B2AA", "lightskyblue": "#87CEFA",
+    "lightslategray": "#778899", "lightslategrey": "#778899", "lightsteelblue": "#B0C4DE",
+    "lightyellow": "#FFFFE0", "lime": "#00FF00", "limegreen": "#32CD32",
+    "linen": "#FAF0E6", "magenta": "#FF00FF", "maroon": "#800000",
+    "mediumaquamarine": "#66CDAA", "mediumblue": "#0000CD", "mediumorchid": "#BA55D3",
+    "mediumpurple": "#9370DB", "mediumseagreen": "#3CB371", "mediumslateblue": "#7B68EE",
+    "mediumspringgreen": "#00FA9A", "mediumturquoise": "#48D1CC", "mediumvioletred": "#C71585",
+    "midnightblue": "#191970", "mintcream": "#F5FFFA", "mistyrose": "#FFE4E1",
+    "moccasin": "#FFE4B5", "navajowhite": "#FFDEAD", "navy": "#000080",
+    "oldlace": "#FDF5E6", "olive": "#808000", "olivedrab": "#6B8E23",
+    "orange": "#FFA500", "orangered": "#FF4500", "orchid": "#DA70D6",
+    "palegoldenrod": "#EEE8AA", "palegreen": "#98FB98", "paleturquoise": "#AFEEEE",
+    "palevioletred": "#DB7093", "papayawhip": "#FFEFD5", "peachpuff": "#FFDAB9",
+    "peru": "#CD853F", "pink": "#FFC0CB", "plum": "#DDA0DD",
+    "powderblue": "#B0E0E6", "purple": "#800080", "rebeccapurple": "#663399",
+    "red": "#FF0000", "rosybrown": "#BC8F8F", "royalblue": "#4169E1",
+    "saddlebrown": "#8B4513", "salmon": "#FA8072", "sandybrown": "#F4A460",
+    "seagreen": "#2E8B57", "seashell": "#FFF5EE", "sienna": "#A0522D",
+    "silver": "#C0C0C0", "skyblue": "#87CEEB", "slateblue": "#6A5ACD",
+    "slategray": "#708090", "slategrey": "#708090", "snow": "#FFFAFA",
+    "springgreen": "#00FF7F", "steelblue": "#4682B4", "tan": "#D2B48C",
+    "teal": "#008080", "thistle": "#D8BFD8", "tomato": "#FF6347",
+    "turquoise": "#40E0D0", "violet": "#EE82EE", "wheat": "#F5DEB3",
+    "white": "#FFFFFF", "whitesmoke": "#F5F5F5", "yellow": "#FFFF00",
+    "yellowgreen": "#9ACD32",
+}
+
+
+# ── 색상 유틸리티 ────────────────────────────────────────────────────────────
+
+def normalize_color(raw: str) -> str | None:
+    """색상 문자열을 #RRGGBB 대문자 hex로 정규화. 변환 불가 시 None."""
+    if not raw:
+        return None
+    s = raw.strip()
+    if s.lower() in ("none", "transparent", "inherit", "currentcolor", ""):
+        return None
+
+    # hex 형식
+    if s.startswith("#"):
+        h = s[1:]
+        if len(h) == 3:
+            h = h[0]*2 + h[1]*2 + h[2]*2
+        if len(h) == 6:
+            try:
+                int(h, 16)
+                return "#" + h.upper()
+            except ValueError:
+                pass
+        return None
+
+    # rgb(r, g, b)
+    m = re.fullmatch(r"rgb\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", s, re.I)
+    if m:
+        r, g, b = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        return "#{:02X}{:02X}{:02X}".format(r, g, b)
+
+    # CSS 이름
+    named = CSS_NAMED.get(s.lower())
+    if named:
+        return named
+
+    return None
+
+
+def extract_colors_from_svg(content: str) -> set[str]:
+    """SVG 텍스트에서 모든 색상을 추출하여 정규화된 hex set 반환."""
+    colors: set[str] = set()
+
+    # fill="..." stroke="..." stop-color="..." color="..."
+    for val in re.findall(
+        r'(?:fill|stroke|stop-color|color)\s*=\s*["\']([^"\']+)["\']',
+        content, re.I
+    ):
+        c = normalize_color(val.strip())
+        if c:
+            colors.add(c)
+
+    # style="...fill:#xxx;..." 등
+    for val in re.findall(
+        r'(?:fill|stroke|stop-color|color)\s*:\s*([^;"\'\s}]+)',
+        content, re.I
+    ):
+        c = normalize_color(val.strip())
+        if c:
+            colors.add(c)
+
+    return colors
+
+
+def build_replace_pattern(old_hex: str) -> list[tuple[str, str]]:
+    """
+    하나의 hex 색상에 대해 SVG 내에서 나타날 수 있는 모든 형태를 커버하는
+    (pattern, repl) 쌍 목록을 반환.
+    """
+    h = old_hex.lstrip("#")           # RRGGBB 대문자
+    # short form 가능하면 추가
+    short = None
+    if h[0]==h[1] and h[2]==h[3] and h[4]==h[5]:
+        short = h[0] + h[2] + h[4]
+
+    variants = [h, h.lower()]
+    if short:
+        variants += [short, short.lower()]
+    hex_pat = "|".join(re.escape("#"+v) for v in variants)
+
+    r, g, b = int(h[0:2],16), int(h[2:4],16), int(h[4:6],16)
+    rgb_pat = (r"rgb\s*\(\s*" + str(r) + r"\s*,\s*" + str(g) + r"\s*,\s*" + str(b) + r"\s*\)")
+
+    # CSS named colors that map to this hex
+    name_pats = [re.escape(k) for k, v in CSS_NAMED.items() if v == old_hex]
+
+    full_pat = hex_pat + "|" + rgb_pat
+    if name_pats:
+        full_pat += "|" + "|".join(name_pats)
+
+    return full_pat
+
+
+def replace_colors_in_svg(content: str, color_mapping: dict[str, str]) -> str:
+    """color_mapping = {old_hex_upper: new_hex_upper}"""
+    for old_hex, new_hex in color_mapping.items():
+        if not new_hex:
+            continue
+        pat = build_replace_pattern(old_hex)
+
+        # fill="COLOR" / stroke="COLOR" / stop-color="COLOR" 형식
+        content = re.sub(
+            r'((?:fill|stroke|stop-color|color)\s*=\s*["\'])(' + pat + r')(["\'])',
+            lambda m, n=new_hex: m.group(1) + n + m.group(3),
+            content, flags=re.I
+        )
+        # style="...; fill: COLOR; ..." 형식
+        content = re.sub(
+            r'((?:fill|stroke|stop-color|color)\s*:\s*)(' + pat + r')(\s*[;}"\'\\])',
+            lambda m, n=new_hex: m.group(1) + n + m.group(3),
+            content, flags=re.I
+        )
+
+    return content
+
+
+# ── GUI ─────────────────────────────────────────────────────────────────────
+
+class ColorRow:
+    """색상 매핑 한 행(원본 → 변경) UI 컴포넌트."""
+
+    def __init__(self, parent: tk.Frame, on_delete, old_color="#000000", new_color="#FF0000"):
+        self.frame = ttk.Frame(parent)
+        self.frame.pack(fill=tk.X, pady=1, padx=2)
+
+        self.old_var = tk.StringVar(value=old_color.upper())
+        self.new_var = tk.StringVar(value=new_color.upper())
+
+        # ── 원본 색상 ──
+        old_entry = ttk.Entry(self.frame, textvariable=self.old_var, width=10, font=("Consolas", 10))
+        old_entry.pack(side=tk.LEFT, padx=(0, 2))
+
+        self.old_swatch = tk.Label(self.frame, width=3, cursor="hand2", relief="groove")
+        self.old_swatch.pack(side=tk.LEFT, padx=(0, 2))
+        self.old_swatch.bind("<Button-1>", lambda _: self._pick("old"))
+
+        ttk.Button(self.frame, text="색상 선택", width=7,
+                   command=lambda: self._pick("old")).pack(side=tk.LEFT, padx=(0, 6))
+
+        ttk.Label(self.frame, text="→", font=("", 11, "bold")).pack(side=tk.LEFT, padx=4)
+
+        # ── 변경 색상 ──
+        new_entry = ttk.Entry(self.frame, textvariable=self.new_var, width=10, font=("Consolas", 10))
+        new_entry.pack(side=tk.LEFT, padx=(6, 2))
+
+        self.new_swatch = tk.Label(self.frame, width=3, cursor="hand2", relief="groove")
+        self.new_swatch.pack(side=tk.LEFT, padx=(0, 2))
+        self.new_swatch.bind("<Button-1>", lambda _: self._pick("new"))
+
+        ttk.Button(self.frame, text="색상 선택", width=7,
+                   command=lambda: self._pick("new")).pack(side=tk.LEFT, padx=(0, 6))
+
+        # ── 삭제 ──
+        ttk.Button(self.frame, text="✕", width=3,
+                   command=lambda: on_delete(self)).pack(side=tk.LEFT)
+
+        # 실시간 스와치 업데이트
+        self.old_var.trace_add("write", lambda *_: self._refresh_swatch("old"))
+        self.new_var.trace_add("write", lambda *_: self._refresh_swatch("new"))
+        self._refresh_swatch("old")
+        self._refresh_swatch("new")
+
+    def _pick(self, which: str):
+        var = self.old_var if which == "old" else self.new_var
+        current = var.get()
+        try:
+            result = colorchooser.askcolor(color=current,
+                                           title="원본 색상 선택" if which == "old" else "변경할 색상 선택")
+        except Exception:
+            result = colorchooser.askcolor(title="색상 선택")
+        if result and result[1]:
+            var.set(result[1].upper())
+
+    def _refresh_swatch(self, which: str):
+        var = self.old_var if which == "old" else self.new_var
+        swatch = self.old_swatch if which == "old" else self.new_swatch
+        try:
+            swatch.configure(bg=var.get())
+        except Exception:
+            swatch.configure(bg="#CCCCCC")
+
+    def get_mapping(self) -> tuple[str | None, str | None]:
+        old = normalize_color(self.old_var.get())
+        new = normalize_color(self.new_var.get())
+        return old, new
+
+    def destroy(self):
+        self.frame.destroy()
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("SVG 색상 일괄 변경기")
+        self.geometry("860x680")
+        self.minsize(720, 520)
+        self.resizable(True, True)
+
+        self.folder_var = tk.StringVar()
+        self.format_var = tk.StringVar(value="svg")
+        self.subfolder_var = tk.StringVar(value="colored")
+        self.rows: list[ColorRow] = []
+
+        self._build_ui()
+
+    # ── UI 구성 ────────────────────────────────────────────────────────────
+
+    def _build_ui(self):
+        root = ttk.Frame(self, padding=12)
+        root.pack(fill=tk.BOTH, expand=True)
+
+        # ─ 1. 폴더 선택 ─────────────────────────────────────────────
+        sect1 = ttk.LabelFrame(root, text=" 1.  SVG 파일 폴더 선택 ", padding=8)
+        sect1.pack(fill=tk.X, pady=(0, 8))
+
+        ttk.Entry(sect1, textvariable=self.folder_var, font=("Consolas", 10)).pack(
+            side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 6))
+        ttk.Button(sect1, text="폴더 열기", command=self._browse).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(sect1, text="색상 자동 추출", command=self._auto_extract).pack(side=tk.LEFT)
+
+        # ─ 2. 색상 매핑 ─────────────────────────────────────────────
+        sect2 = ttk.LabelFrame(root, text=" 2.  색상 변경 규칙  (원본 색상 → 변경할 색상) ", padding=8)
+        sect2.pack(fill=tk.BOTH, expand=True, pady=(0, 8))
+
+        # 툴바
+        tb = ttk.Frame(sect2)
+        tb.pack(fill=tk.X, pady=(0, 6))
+        ttk.Button(tb, text="+ 행 추가", command=self._add_row).pack(side=tk.LEFT, padx=(0, 4))
+        ttk.Button(tb, text="전체 삭제", command=self._clear_rows).pack(side=tk.LEFT)
+        ttk.Label(tb, text="※ 색상 박스를 클릭해도 색상 선택창이 열립니다.",
+                  foreground="#666666").pack(side=tk.RIGHT)
+
+        # 헤더
+        hdr = ttk.Frame(sect2)
+        hdr.pack(fill=tk.X)
+        ttk.Label(hdr, text="원본 색상 (hex / 이름)", width=32).pack(side=tk.LEFT, padx=2)
+        ttk.Label(hdr, text="변경할 색상 (hex / 이름)", width=32).pack(side=tk.LEFT, padx=60)
+        ttk.Separator(sect2, orient="horizontal").pack(fill=tk.X, pady=4)
+
+        # 스크롤 가능 리스트
+        wrapper = ttk.Frame(sect2)
+        wrapper.pack(fill=tk.BOTH, expand=True)
+
+        self._canvas = tk.Canvas(wrapper, highlightthickness=0)
+        vscroll = ttk.Scrollbar(wrapper, orient="vertical", command=self._canvas.yview)
+        self._scroll_frame = ttk.Frame(self._canvas)
+
+        self._scroll_frame.bind(
+            "<Configure>",
+            lambda e: self._canvas.configure(scrollregion=self._canvas.bbox("all"))
+        )
+        self._canvas.create_window((0, 0), window=self._scroll_frame, anchor="nw")
+        self._canvas.configure(yscrollcommand=vscroll.set)
+        self._canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        vscroll.pack(side=tk.RIGHT, fill=tk.Y)
+
+        # 마우스 휠 스크롤
+        self._canvas.bind("<MouseWheel>", lambda e: self._canvas.yview_scroll(-1*(e.delta//120), "units"))
+
+        # ─ 3. 저장 옵션 ─────────────────────────────────────────────
+        sect3 = ttk.LabelFrame(root, text=" 3.  저장 옵션 ", padding=8)
+        sect3.pack(fill=tk.X, pady=(0, 8))
+
+        ttk.Radiobutton(sect3, text="SVG 파일로 저장",
+                        variable=self.format_var, value="svg").pack(side=tk.LEFT)
+
+        png_ok = PNG_ENGINE is not None
+        rb_png = ttk.Radiobutton(sect3, text="PNG 파일로 저장",
+                                 variable=self.format_var, value="png",
+                                 state=tk.NORMAL if png_ok else tk.DISABLED)
+        rb_png.pack(side=tk.LEFT, padx=20)
+
+        if not png_ok:
+            ttk.Label(sect3,
+                      text="(PNG 변환 불가 — 아래 명령으로 설치:  pip install cairosvg  또는  pip install svglib reportlab)",
+                      foreground="#AA4400").pack(side=tk.LEFT, padx=8)
+
+        ttk.Label(sect3, text="저장 폴더명:").pack(side=tk.LEFT, padx=(20, 4))
+        ttk.Entry(sect3, textvariable=self.subfolder_var, width=14).pack(side=tk.LEFT)
+
+        # ─ 4. 실행 ──────────────────────────────────────────────────
+        sect4 = ttk.Frame(root)
+        sect4.pack(fill=tk.X)
+
+        self.progress = ttk.Progressbar(sect4, mode="determinate", length=600)
+        self.progress.pack(fill=tk.X, pady=(0, 4))
+
+        bottom = ttk.Frame(sect4)
+        bottom.pack(fill=tk.X)
+        self.status_lbl = ttk.Label(bottom, text="대기 중...")
+        self.status_lbl.pack(side=tk.LEFT)
+        ttk.Button(bottom, text="  변환 시작  ", command=self._start).pack(side=tk.RIGHT)
+
+    # ── 폴더 선택 / 색상 추출 ────────────────────────────────────────────
+
+    def _browse(self):
+        d = filedialog.askdirectory(title="SVG 파일이 있는 폴더 선택")
+        if d:
+            self.folder_var.set(d)
+
+    def _auto_extract(self):
+        folder = self.folder_var.get().strip()
+        if not folder:
+            messagebox.showwarning("경고", "먼저 폴더를 선택하세요.")
+            return
+
+        svg_files = list(Path(folder).glob("*.svg"))
+        if not svg_files:
+            messagebox.showinfo("알림", "선택한 폴더에 SVG 파일이 없습니다.")
+            return
+
+        all_colors: set[str] = set()
+        for f in svg_files:
+            try:
+                content = f.read_text(encoding="utf-8", errors="ignore")
+                all_colors |= extract_colors_from_svg(content)
+            except Exception:
+                pass
+
+        self._clear_rows()
+        for color in sorted(all_colors):
+            self._add_row(old_color=color)
+
+        self.status_lbl.configure(
+            text=f"색상 {len(all_colors)}개 추출 완료  ({len(svg_files)}개 파일에서)"
+        )
+
+    # ── 행 관리 ──────────────────────────────────────────────────────────
+
+    def _add_row(self, old_color="#000000", new_color="#FF0000"):
+        row = ColorRow(self._scroll_frame, self._delete_row, old_color, new_color)
+        self.rows.append(row)
+
+    def _delete_row(self, row: ColorRow):
+        if row in self.rows:
+            self.rows.remove(row)
+        row.destroy()
+
+    def _clear_rows(self):
+        for row in self.rows:
+            row.destroy()
+        self.rows.clear()
+
+    # ── 변환 실행 ────────────────────────────────────────────────────────
+
+    def _start(self):
+        folder = self.folder_var.get().strip()
+        if not folder:
+            messagebox.showwarning("경고", "폴더를 선택하세요.")
+            return
+
+        color_mapping: dict[str, str] = {}
+        for row in self.rows:
+            old, new = row.get_mapping()
+            if old and new and old != new:
+                color_mapping[old] = new
+
+        if not color_mapping:
+            messagebox.showwarning("경고", "유효한 색상 변경 규칙이 없습니다.\n(원본과 변경 색상이 달라야 합니다.)")
+            return
+
+        fmt = self.format_var.get()
+        subfolder = self.subfolder_var.get().strip() or "colored"
+
+        threading.Thread(
+            target=self._worker,
+            args=(folder, color_mapping, fmt, subfolder),
+            daemon=True
+        ).start()
+
+    def _worker(self, folder: str, color_mapping: dict, fmt: str, subfolder: str):
+        svg_files = list(Path(folder).glob("*.svg"))
+        if not svg_files:
+            self.after(0, lambda: messagebox.showinfo("알림", "SVG 파일이 없습니다."))
+            return
+
+        out_dir = Path(folder) / subfolder
+        out_dir.mkdir(parents=True, exist_ok=True)
+
+        total = len(svg_files)
+        success = 0
+        errors: list[str] = []
+
+        self.after(0, lambda: self.progress.configure(maximum=total, value=0))
+
+        for i, svg_file in enumerate(svg_files):
+            try:
+                content = svg_file.read_text(encoding="utf-8", errors="ignore")
+                new_content = replace_colors_in_svg(content, color_mapping)
+
+                if fmt == "svg":
+                    out_path = out_dir / svg_file.name
+                    out_path.write_text(new_content, encoding="utf-8")
+
+                else:  # PNG
+                    out_path = out_dir / (svg_file.stem + ".png")
+                    encoded = new_content.encode("utf-8")
+
+                    if PNG_ENGINE == "cairosvg":
+                        cairosvg.svg2png(bytestring=encoded, write_to=str(out_path))
+
+                    elif PNG_ENGINE == "svglib":
+                        # svglib은 파일 경로 필요 → 임시 저장
+                        tmp = out_dir / f"__tmp_{svg_file.name}"
+                        tmp.write_text(new_content, encoding="utf-8")
+                        try:
+                            drawing = svg2rlg(str(tmp))
+                            if drawing:
+                                renderPM.drawToFile(drawing, str(out_path), fmt="PNG")
+                            else:
+                                raise RuntimeError("svglib: 렌더링 실패")
+                        finally:
+                            tmp.unlink(missing_ok=True)
+
+                success += 1
+
+            except Exception as e:
+                errors.append(f"{svg_file.name}: {e}")
+
+            v = i + 1
+            self.after(0, lambda v=v: self.progress.configure(value=v))
+            self.after(0, lambda v=v: self.status_lbl.configure(
+                text=f"처리 중...  {v} / {total}"
+            ))
+
+        # 완료 메시지
+        msg = (f"변환 완료\n\n"
+               f"성공: {success} / {total} 개\n"
+               f"저장 위치: {out_dir}")
+        if errors:
+            sample = "\n".join(errors[:8])
+            if len(errors) > 8:
+                sample += f"\n... 외 {len(errors)-8}건"
+            msg += f"\n\n오류 ({len(errors)}건):\n{sample}"
+
+        self.after(0, lambda: messagebox.showinfo("완료", msg))
+        self.after(0, lambda: self.status_lbl.configure(
+            text=f"완료  ✓ {success}/{total} 성공" + (f"  ✗ {len(errors)} 실패" if errors else "")
+        ))
+
+
+# ── 진입점 ───────────────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    app = App()
+    app.mainloop()
